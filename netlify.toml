@@ -2,6 +2,13 @@
   command = "npm run build"
   publish = "dist"
 
+# Nebius Token Factory model selection (build-time; no key here — keys stay in
+# each user's browser). Set NEBIUS_MODEL_ID in the Netlify UI
+# (Site settings -> Environment variables) or uncomment below; vite.config.ts
+# injects it into the client (VITE_NEBIUS_MODEL_ID is also accepted).
+# [build.environment]
+#   NEBIUS_MODEL_ID = "moonshotai/Kimi-K2.6"
+
 # Mirror of vercel.json: proxy model API to avoid browser CORS
 [[redirects]]
   from = "/api/bigmodel/*"
