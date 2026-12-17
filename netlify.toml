@@ -1,0 +1,23 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+# Mirror of vercel.json: proxy model API to avoid browser CORS
+[[redirects]]
+  from = "/api/bigmodel/*"
+  to = "https://open.bigmodel.cn/:splat"
+  status = 200
+  force = true
+
+# Nebius Token Factory proxy (OpenAI-compatible API)
+[[redirects]]
+  from = "/api/nebius/*"
+  to = "https://api.tokenfactory.nebius.com/:splat"
+  status = 200
+  force = true
+
+# SPA fallback
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
