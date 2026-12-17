@@ -5,6 +5,7 @@ import {
   BoundingBox,
   InspectionRecord,
   InspectionResult,
+  ModelUsage,
   PixelQualityMetrics,
   RectificationNotice,
   RetrievedStandard,
@@ -32,8 +33,13 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
 export const NEBIUS_TOKEN_FACTORY = {
   provider: 'nebius' as const,
   baseUrl: 'https://api.tokenfactory.nebius.com/v1',
-  // Multimodal model for photo inspection; user-editable in settings.
-  visionModel: 'moonshotai/Kimi-K2.6',
+  // Multimodal model for photo inspection. Selected at build/deploy time via
+  // the NEBIUS_MODEL_ID environment variable (injected by vite.config.ts;
+  // VITE_NEBIUS_MODEL_ID also accepted), defaulting to Kimi-K2.6.
+  // User-editable in settings.
+  visionModel:
+    (typeof __NEBIUS_MODEL_ID__ !== 'undefined' && __NEBIUS_MODEL_ID__.trim()) ||
+    'moonshotai/Kimi-K2.6',
   // Text model for standards Q&A / rectification notices; user-editable.
   textModel: 'Qwen/Qwen3-235B-A22B-Instruct-2507',
 };
@@ -77,6 +83,44 @@ function resolveChatEndpoint(baseUrl: string): string {
     return path ? `/api/nebius/${path}/chat/completions` : '/api/nebius/v1/chat/completions';
   }
   return `${normalized}/chat/completions`;
+}
+
+interface ChatCompletionUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+}
+
+/** Extract real token usage + timing evidence from a chat-completions response. */
+function toModelUsage(
+  json: { model?: unknown; usage?: ChatCompletionUsage },
+  requestedModel: string,
+  latencyMs: number,
+  provider?: ModelUsage['provider']
+): ModelUsage {
+  const u = json.usage ?? {};
+  const prompt = typeof u.prompt_tokens === 'number' ? u.prompt_tokens : undefined;
+  const completion =
+    typeof u.completion_tokens === 'number' ? u.completion_tokens : undefined;
+  const total =
+    typeof u.total_tokens === 'number'
+      ? u.total_tokens
+      : prompt !== undefined && completion !== undefined
+        ? prompt + completion
+        : undefined;
+  return {
+    model: typeof json.model === 'string' && json.model ? json.model : requestedModel,
+    provider,
+    promptTokens: prompt,
+    completionTokens: completion,
+    totalTokens: total,
+    latencyMs: Math.round(latencyMs),
+  };
+}
+
+function providerOf(config: AiConfig): ModelUsage['provider'] {
+  if (config.provider) return config.provider;
+  return isNebiusEndpoint(config.baseUrl) ? 'nebius' : 'bigmodel';
 }
 
 function extraModelParams(
@@ -453,6 +497,9 @@ export async function runVisionInspection(params: {
           siteZone,
           inspectorName,
           quality,
+          usage: cached.usage
+            ? { ...cached.usage, latencyMs: 0, cached: true }
+            : undefined,
           evidenceChain: buildEvidenceChain(
             quality,
             cached.boxes,
@@ -594,6 +641,9 @@ export async function runVisionInspection(params: {
     let bestHasDanger = false;
     let forceStripVendorParams = false;
     let retryReminder = '';
+    // Real token-consumption evidence accumulated across attempts.
+    let visionUsage: ModelUsage | undefined;
+    const visionStartedAt = performance.now();
 
     for (let attempt = 0; attempt < 2; attempt++) {
       const controller = new AbortController();
@@ -654,8 +704,27 @@ export async function runVisionInspection(params: {
         }
 
         const json = (await response.json()) as {
+          model?: unknown;
+          usage?: ChatCompletionUsage;
           choices?: Array<{ finish_reason?: string; message?: { content?: unknown } }>;
         };
+        const attemptUsage = toModelUsage(
+          json,
+          visionModel,
+          performance.now() - visionStartedAt,
+          providerOf(config)
+        );
+        visionUsage = visionUsage
+          ? {
+              ...attemptUsage,
+              promptTokens:
+                (visionUsage.promptTokens ?? 0) + (attemptUsage.promptTokens ?? 0),
+              completionTokens:
+                (visionUsage.completionTokens ?? 0) + (attemptUsage.completionTokens ?? 0),
+              totalTokens:
+                (visionUsage.totalTokens ?? 0) + (attemptUsage.totalTokens ?? 0),
+            }
+          : attemptUsage;
         const choice = json.choices?.[0];
         const rawContent = readMessageContent(choice?.message?.content);
         if (!rawContent.trim() || choice?.finish_reason === 'length') {
@@ -995,6 +1064,9 @@ export async function runVisionInspection(params: {
       ),
       engineMode: 'vision-llm',
       modelLabel: `云端视觉大模型 · ${modelName}`,
+      usage: visionUsage
+        ? { ...visionUsage, latencyMs: Math.round(performance.now() - visionStartedAt) }
+        : undefined,
       quality,
       boxes,
       evidenceChain: buildEvidenceChain(quality, boxes, `云端视觉大模型 (${modelName})`),
@@ -1067,11 +1139,12 @@ export async function runVisionInspection(params: {
 export async function runRagComplianceAnswer(params: {
   question: string;
   config: AiConfig;
-}): Promise<{
+}) : Promise<{
   answer: string;
   retrieved: RetrievedStandard[];
   engineUsed: 'text-llm' | 'local-rag';
   fallbackReason?: string;
+  usage?: ModelUsage;
 }> {
   const { question, config } = params;
   const retrieved = retrieveRelevantStandards(question, 3);
@@ -1090,6 +1163,7 @@ export async function runRagComplianceAnswer(params: {
     const textExtra = extraModelParams(config.baseUrl, textModel, 'text');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30000);
+    const startedAt = performance.now();
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -1119,11 +1193,18 @@ export async function runRagComplianceAnswer(params: {
 
       if (response.ok) {
         const json = (await response.json()) as {
+          model?: unknown;
+          usage?: ChatCompletionUsage;
           choices?: Array<{ message?: { content?: unknown } }>;
         };
         const content = readMessageContent(json.choices?.[0]?.message?.content).trim();
         if (content) {
-          return { answer: content, retrieved, engineUsed: 'text-llm' };
+          return {
+            answer: content,
+            retrieved,
+            engineUsed: 'text-llm',
+            usage: toModelUsage(json, textModel, performance.now() - startedAt, providerOf(config)),
+          };
         }
         fallbackReason = '在线文本模型返回空内容，已自动切换本地国标 RAG 条文回答';
       } else {
@@ -1237,6 +1318,7 @@ export async function runRectificationDraft(params: {
     const textExtra = extraModelParams(config.baseUrl, textModel, 'text');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30000);
+    const startedAt = performance.now();
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -1275,6 +1357,8 @@ export async function runRectificationDraft(params: {
 
       if (response.ok) {
         const json = (await response.json()) as {
+          model?: unknown;
+          usage?: ChatCompletionUsage;
           choices?: Array<{ message?: { content?: unknown } }>;
         };
         const raw = readMessageContent(json.choices?.[0]?.message?.content);
@@ -1300,6 +1384,7 @@ export async function runRectificationDraft(params: {
               '整改完成后由责任班组上传对比照片，安全员现场复核符合上述规范要求后签字销项。'
           ),
           engineUsed: 'text-llm',
+          usage: toModelUsage(json, textModel, performance.now() - startedAt, providerOf(config)),
         };
       }
       fallbackReason = `在线起草接口返回 HTTP ${response.status}，已使用本地 RAG 结构化起草`;
@@ -1343,6 +1428,7 @@ export async function testAiConnection(config: AiConfig): Promise<{ ok: boolean;
   const textModel = config.textModel.trim() || DEFAULT_AI_CONFIG.textModel;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
+  const startedAt = performance.now();
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -1362,9 +1448,16 @@ export async function testAiConnection(config: AiConfig): Promise<{ ok: boolean;
       const text = await res.text();
       return { ok: false, message: `连接失败 (${res.status}): ${text.slice(0, 120)}` };
     }
+    const json = (await res.json().catch(() => ({}))) as {
+      model?: unknown;
+      usage?: ChatCompletionUsage;
+    };
+    const usage = toModelUsage(json, textModel, performance.now() - startedAt, providerOf(config));
     return {
       ok: true,
-      message: `文本模型 (${textModel}) 连通正常；视觉模型 (${config.visionModel}) 将在图片巡检提交时实测验证。`,
+      message: `文本模型 (${usage.model}) 连通正常 · 耗时 ${usage.latencyMs} ms${
+        usage.totalTokens !== undefined ? ` · 用量 ${usage.totalTokens} tokens` : ''
+      }；视觉模型 (${config.visionModel}) 将在图片巡检提交时实测验证。`,
     };
   } catch (err) {
     return {
