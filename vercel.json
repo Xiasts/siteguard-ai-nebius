@@ -1,0 +1,37 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/bigmodel/:path*",
+      "destination": "https://open.bigmodel.cn/:path*"
+    },
+    {
+      "source": "/api/nebius/:path*",
+      "destination": "https://api.tokenfactory.nebius.com/:path*"
+    },
+    {
+      "source": "/((?!assets/|demos/|api/).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/bigmodel/:path*",
+      "headers": [
+        {
+          "key": "x-vercel-enable-rewrite-caching",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "source": "/api/nebius/:path*",
+      "headers": [
+        {
+          "key": "x-vercel-enable-rewrite-caching",
+          "value": "0"
+        }
+      ]
+    }
+  ]
+}
