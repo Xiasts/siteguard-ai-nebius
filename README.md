@@ -44,6 +44,28 @@ Get a Token Factory key at https://tokenfactory.nebius.com , then open the
 live site, click the model-settings button, choose **Nebius Token Factory**,
 paste the key, and upload a site photo.
 
+### Model selection via `NEBIUS_MODEL_ID`
+
+The default Nebius vision model is selected at build/deploy time through the
+**`NEBIUS_MODEL_ID`** environment variable (e.g. in Netlify: Site settings →
+Environment variables → `NEBIUS_MODEL_ID=moonshotai/Kimi-K2.6`, then redeploy;
+see the commented `[build.environment]` example in `netlify.toml`). Vite only
+exposes `VITE_`-prefixed variables to client code, so `vite.config.ts` reads
+`NEBIUS_MODEL_ID` (taking precedence) or `VITE_NEBIUS_MODEL_ID` at build time
+and injects it as a constant consumed by `NEBIUS_TOKEN_FACTORY.visionModel`
+in `src/utils/aiClient.ts`. Unset, it defaults to `moonshotai/Kimi-K2.6`.
+Users can still override the model name in the in-app settings dialog.
+
+### Usage / timing evidence
+
+Every real model call records the provider-reported `usage`
+(`prompt_tokens` / `completion_tokens` / `total_tokens`), the actual model id
+from the response, and wall-clock latency (`ModelUsage` in `src/types.ts`,
+populated in `src/utils/aiClient.ts`). The inspection report displays one
+evidence line — model · provider · latency · token usage — under the report
+summary. Demo mode is labeled as having no real model call or token
+consumption, and consistency-cache hits are marked as such.
+
 ## Develop
 
 ```bash
@@ -56,4 +78,5 @@ npm run build   # tsc + vite build -> dist/
 
 Static SPA; `netlify.toml` (build `npm run build`, publish `dist`) and
 `vercel.json` both define the model-API proxy rewrites plus the SPA fallback.
-No environment variables are required — keys stay in each user's browser.
+Keys stay in each user's browser; the only optional environment variable is
+`NEBIUS_MODEL_ID` (see above).
