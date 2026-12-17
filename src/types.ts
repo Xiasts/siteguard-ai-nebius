@@ -32,6 +32,19 @@ export interface PixelQualityMetrics {
   heatGrid: number[][];
 }
 
+export interface ModelUsage {
+  /** Actual model id reported by the provider response (falls back to requested). */
+  model: string;
+  provider?: AiProvider;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  /** Wall-clock latency of the model call(s), milliseconds. */
+  latencyMs: number;
+  /** True when served from the consistency cache (no new token consumption). */
+  cached?: boolean;
+}
+
 export interface InspectionResult {
   id: string;
   demoId?: string | null;
@@ -47,6 +60,8 @@ export interface InspectionResult {
   confidence: number; // 0-1
   engineMode: EngineMode;
   modelLabel: string;
+  /** Real model-call usage/timing evidence; absent for demo/quality-gate. */
+  usage?: ModelUsage;
   quality: PixelQualityMetrics;
   boxes: BoundingBox[];
   evidenceChain: string[];
@@ -104,6 +119,7 @@ export interface ChatMessage {
   timestamp: string;
   retrieved?: RetrievedStandard[];
   engineUsed?: 'text-llm' | 'local-rag';
+  usage?: ModelUsage;
 }
 
 export interface RectificationNotice {
@@ -118,6 +134,7 @@ export interface RectificationNotice {
   actions: string[];
   acceptanceCriteria: string;
   engineUsed: 'text-llm' | 'local-rag';
+  usage?: ModelUsage;
 }
 
 export interface InspectionRecord {
