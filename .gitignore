@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.vercel
+.env*
+tsconfig.tsbuildinfo
+*.zip
+*.docx
+要求.md
+assets/
