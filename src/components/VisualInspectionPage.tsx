@@ -1377,6 +1377,26 @@ export function VisualInspectionPage({
               {matchingResult.engineMode !== 'local-demo' && (
                 <p className="mt-2 text-[12px] text-ink-3">{matchingResult.modelLabel}</p>
               )}
+              {/* Model / timing / token-usage evidence (Nebius Token Factory requirement) */}
+              {matchingResult.usage ? (
+                <p className="num mt-1 text-[12px] text-ink-3">
+                  模型 {matchingResult.usage.model}
+                  {matchingResult.usage.provider === 'nebius'
+                    ? ' · Nebius Token Factory'
+                    : ''}
+                  {matchingResult.usage.cached
+                    ? ' · 一致性缓存（本次无新增消耗）'
+                    : ` · 耗时 ${(matchingResult.usage.latencyMs / 1000).toFixed(1)}s`}
+                  {matchingResult.usage.totalTokens !== undefined &&
+                    ` · 用量 ${matchingResult.usage.promptTokens ?? '-'} + ${
+                      matchingResult.usage.completionTokens ?? '-'
+                    } = ${matchingResult.usage.totalTokens} tokens`}
+                </p>
+              ) : matchingResult.engineMode === 'local-demo' ? (
+                <p className="mt-1 text-[12px] text-ink-3">
+                  演示模式 · 内置标定结果，无真实模型调用与 token 消耗
+                </p>
+              ) : null}
 
               {matchingResult.engineMode === 'quality-gate' && (
                 <div className="mt-3 rounded-[4px] border border-line bg-subtle/60 p-3">
